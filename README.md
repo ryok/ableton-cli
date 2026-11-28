@@ -148,6 +148,25 @@ from scratch, so build a Session clip and duplicate it across with
 occupied range overwrites it, so a misplaced clip is fixed by putting the right
 one in its place.
 
+### Automation (device parameters)
+
+```bash
+# Vocoder (device 2) Dry/Wet: 23.5% for bars 1-72, 100% for bars 73-88, 23.5% after
+ableton clip create 0 0 --length 416
+ableton clip envelope 0 0 2 "Dry/Wet" --step 0:288:0.235 --step 288:64:1 --step 352:64:0.235
+ableton clip to-arrangement 0 0 0
+```
+
+`clip envelope` writes a clip's automation envelope for one device parameter as
+flat steps (`START:DURATION:VALUE` in beats from the clip start), clearing that
+parameter's old envelope first, and prints the values Live reads back. The Live
+API has no call for writing Arrangement (track) automation directly, but a
+Session clip's device envelope becomes track automation when the clip is
+duplicated into the Arrangement with `to-arrangement` (confirmed in Live 12 by
+reading the saved `.als`: the track's `AutomationEnvelope` held steps at the
+expected bars). Make the clip cover the whole range you care about, so the value
+outside the automated part is yours rather than Live's choice.
+
 For anything past a few hundred notes, `add-notes` overflows the shell's
 argument limit. Read them from a file instead:
 
