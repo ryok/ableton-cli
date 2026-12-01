@@ -1,6 +1,7 @@
 """Ableton Live CLI – control Ableton via the AbletonMCP Remote Script."""
 
 import json
+import math
 import sys
 import time
 from pathlib import Path
@@ -467,6 +468,8 @@ def clip_envelope(ctx: click.Context, track_index: int, clip_index: int, device_
             a, b, c = (float(x) for x in s.split(":"))
         except ValueError:
             raise click.BadParameter(f"--step must be START:DURATION:VALUE, got {s!r}")
+        if not all(math.isfinite(x) for x in (a, b, c)):
+            raise click.BadParameter(f"--step fields must be finite numbers, got {s!r}")
         if b <= 0:
             raise click.BadParameter(f"--step duration must be > 0, got {s!r}")
         parsed.append([a, b, c])

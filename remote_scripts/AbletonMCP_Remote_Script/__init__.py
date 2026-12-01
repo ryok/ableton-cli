@@ -894,6 +894,18 @@ class AbletonMCP(ControlSurface):
             target = self._find_parameter(device, parameter)
             if not steps:
                 raise ValueError("steps is empty")
+            # Check every step before touching the clip, so a bad request
+            # leaves the existing automation as it was.
+            prepared = []
+            for step in steps:
+                if len(step) != 3:
+                    raise ValueError("each step must be [start, duration, value], got %r" % (step,))
+                start, duration, value = float(step[0]), float(step[1]), float(step[2])
+                if any(x != x or x in (float("inf"), float("-inf")) for x in (start, duration, value)):
+                    raise ValueError("step fields must be finite numbers, got %r" % (step,))
+                if duration <= 0:
+                    raise ValueError("step duration must be > 0, got %r" % (step,))
+                prepared.append((start, duration, max(target.min, min(target.max, value))))
             try:
                 clip.clear_envelope(target)
             except Exception:
@@ -903,12 +915,11 @@ class AbletonMCP(ControlSurface):
                 env = clip.create_automation_envelope(target)
             if env is None:
                 raise Exception("Live gave no envelope for '%s' on this clip" % target.name)
-            for start, duration, value in steps:
-                v = max(target.min, min(target.max, float(value)))
-                env.insert_step(float(start), float(duration), v)
+            for start, duration, v in prepared:
+                env.insert_step(start, duration, v)
             readback = []
-            for start, duration, value in steps:
-                t = float(start) + float(duration) / 2.0
+            for start, duration, _ in prepared:
+                t = start + duration / 2.0
                 got = env.value_at_time(t)
                 try:
                     disp = target.str_for_value(got)
