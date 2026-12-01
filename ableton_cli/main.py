@@ -1,6 +1,7 @@
 """Ableton Live CLI – control Ableton via the AbletonMCP Remote Script."""
 
 import json
+import math
 import sys
 import time
 from pathlib import Path
@@ -437,6 +438,50 @@ def clip_to_arrangement(ctx: click.Context, track_index: int, clip_index: int,
     })
     click.echo(f"{result.get('name')}: '{result.get('clip')}' -> arrangement "
                f"at beat {result.get('start_time')}")
+
+
+@clip.command("envelope")
+@click.argument("track_index", type=int)
+@click.argument("clip_index", type=int)
+@click.argument("device_index", type=int)
+@click.argument("parameter")
+@click.option("--step", "steps", multiple=True, required=True,
+              help="START:DURATION:VALUE in beats from the clip start (repeatable)")
+@click.option("--arrangement", is_flag=True,
+              help="CLIP_INDEX is an Arrangement clip (see track info), not a Session slot")
+@click.pass_context
+def clip_envelope(ctx: click.Context, track_index: int, clip_index: int, device_index: int,
+                  parameter: str, steps: tuple[str, ...], arrangement: bool) -> None:
+    """Write a clip's automation envelope for a device PARAMETER (index or name).
+
+    Each --step is a flat segment. The parameter's old envelope in this clip is
+    cleared first. For Arrangement automation, write it on a Session clip and
+    then `clip to-arrangement` it: Live turns a Session clip's device envelope
+    into track automation when the clip lands in the Arrangement.
+
+    Example (Vocoder Dry/Wet 100% for bars 73-88 of a clip that starts at bar 1):
+      ableton clip envelope 0 0 2 "Dry/Wet" --step 0:288:0.37 --step 288:64:1 --step 352:64:0.37
+    """
+    parsed = []
+    for s in steps:
+        try:
+            a, b, c = (float(x) for x in s.split(":"))
+        except ValueError:
+            raise click.BadParameter(f"--step must be START:DURATION:VALUE, got {s!r}")
+        if not all(math.isfinite(x) for x in (a, b, c)):
+            raise click.BadParameter(f"--step fields must be finite numbers, got {s!r}")
+        if b <= 0:
+            raise click.BadParameter(f"--step duration must be > 0, got {s!r}")
+        parsed.append([a, b, c])
+    conn = _get_conn(ctx)
+    result = conn.send_command("set_clip_envelope", {
+        "track_index": track_index, "clip_index": clip_index,
+        "device_index": device_index, "parameter": parameter,
+        "steps": parsed, "arrangement": arrangement})
+    click.echo(f"{result.get('track')} / '{result.get('clip')}': {result.get('device')} / "
+               f"{result.get('parameter')} <- {result.get('steps')} step(s)")
+    for r in result.get("readback", []):
+        click.echo(f"  at beat {r['time']:.2f}: {r['display']} (value {r['value']:.3f})")
 
 
 @clip.command("notes")

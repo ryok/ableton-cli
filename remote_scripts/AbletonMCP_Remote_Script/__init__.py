@@ -38,7 +38,7 @@ MODIFYING_COMMANDS = frozenset([
     "set_track_mute", "set_track_solo", "set_track_volume",
     "set_track_pan", "set_track_send",
     "delete_track", "duplicate_clip_to_arrangement",
-    "set_device_parameter", "delete_device",
+    "set_device_parameter", "delete_device", "set_clip_envelope",
 ])
 
 # 状態は変えないが Live のオブジェクトに触るため、やはりメインスレッドが要るもの。
@@ -386,6 +386,11 @@ class AbletonMCP(ControlSurface):
                                 params.get("track_index", 0),
                                 params.get("device_index", 0),
                             )
+                        elif command_type == "set_clip_envelope":
+                            result = self._set_clip_envelope(
+                                params.get("track_index", 0), params.get("clip_index", 0),
+                                params.get("device_index", 0), params.get("parameter"),
+                                params.get("steps", []), params.get("arrangement", False))
                         elif command_type == "set_tempo":
                             tempo = params.get("tempo", 120.0)
                             result = self._set_tempo(tempo)
@@ -853,6 +858,92 @@ class AbletonMCP(ControlSurface):
         except Exception as e:
             self.log_message("Error reading device parameters: " + str(e))
             raise
+
+    def _set_clip_envelope(self, track_index, clip_index, device_index, parameter, steps,
+                           arrangement=False):
+        """Replace a clip's automation envelope for one device parameter.
+
+        `steps` is a list of [start, duration, value] in beats from the clip
+        start; each becomes a flat segment (Envelope.insert_step). The old
+        envelope for that parameter is cleared first, so re-running is safe.
+
+        This is the route to Arrangement automation the Live API allows: a
+        Session clip's device envelope becomes track automation when the clip is
+        duplicated into the Arrangement (duplicate_clip_to_arrangement). With
+        arrangement=True the envelope goes on an Arrangement clip instead, which
+        Live may refuse for device parameters - the error says so.
+
+        Returns the value read back at the middle of each step so the caller can
+        check what Live actually stored.
+        """
+        try:
+            track = self._track_at(track_index)
+            if arrangement:
+                clips = list(track.arrangement_clips)
+                if clip_index < 0 or clip_index >= len(clips):
+                    raise IndexError("Arrangement clip index out of range (track has %d)" % len(clips))
+                clip = clips[clip_index]
+            else:
+                if clip_index < 0 or clip_index >= len(track.clip_slots):
+                    raise IndexError("Clip index out of range")
+                slot = track.clip_slots[clip_index]
+                if not slot.has_clip:
+                    raise Exception("No clip in slot " + str(clip_index))
+                clip = slot.clip
+            _, device = self._resolve_device(track_index, device_index)
+            target = self._find_parameter(device, parameter)
+            if not steps:
+                raise ValueError("steps is empty")
+            # Check every step before touching the clip, so a bad request
+            # leaves the existing automation as it was.
+            prepared = []
+            for step in steps:
+                if len(step) != 3:
+                    raise ValueError("each step must be [start, duration, value], got %r" % (step,))
+                start, duration, value = float(step[0]), float(step[1]), float(step[2])
+                if any(x != x or x in (float("inf"), float("-inf")) for x in (start, duration, value)):
+                    raise ValueError("step fields must be finite numbers, got %r" % (step,))
+                if duration <= 0:
+                    raise ValueError("step duration must be > 0, got %r" % (step,))
+                prepared.append((start, duration, max(target.min, min(target.max, value))))
+            try:
+                clip.clear_envelope(target)
+            except Exception:
+                pass
+            env = clip.automation_envelope(target)
+            if env is None:
+                env = clip.create_automation_envelope(target)
+            if env is None:
+                raise Exception("Live gave no envelope for '%s' on this clip" % target.name)
+            for start, duration, v in prepared:
+                env.insert_step(start, duration, v)
+            readback = []
+            for start, duration, _ in prepared:
+                t = start + duration / 2.0
+                got = env.value_at_time(t)
+                try:
+                    disp = target.str_for_value(got)
+                except Exception:
+                    disp = str(got)
+                readback.append({"time": t, "value": got, "display": disp})
+            return {"track": track.name, "clip": clip.name, "device": device.name,
+                    "parameter": target.name, "steps": len(steps), "readback": readback,
+                    "arrangement": bool(arrangement)}
+        except Exception as e:
+            self.log_message("Error setting clip envelope: " + str(e))
+            raise
+
+    def _find_parameter(self, device, parameter):
+        """A device parameter by index (int or digit string) or exact name."""
+        if isinstance(parameter, int) or (isinstance(parameter, str) and parameter.isdigit()):
+            idx = int(parameter)
+            if idx < 0 or idx >= len(device.parameters):
+                raise IndexError("Parameter index out of range")
+            return device.parameters[idx]
+        for p in device.parameters:
+            if p.name == parameter:
+                return p
+        raise ValueError("No parameter named '%s'" % parameter)
 
     def _set_device_parameter(self, track_index, device_index, parameter, value):
         """Set one device parameter to value. `parameter` is its index (int)

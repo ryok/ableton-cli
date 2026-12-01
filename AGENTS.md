@@ -137,6 +137,15 @@ Live's log, useful for confirming what actually loaded:
   old instrument. `load`/`load-master` therefore snapshot the track count and
   the target's devices before and after, and exit 1 (naming any stray track)
   when the load went elsewhere or changed nothing.
+- **Arrangement automation cannot be written directly.** There is no LOM call
+  for a track's Arrangement envelope. `set_clip_envelope` writes a *Session*
+  clip's envelope (`Clip.create_automation_envelope` + `Envelope.insert_step`),
+  and `duplicate_clip_to_arrangement` turns it into track automation – verified
+  in Live 12 from the saved `.als` (steps at the right beats in the track's
+  `AutomationEnvelopes`; the Arrangement copy itself carries no clip envelope).
+  `--arrangement` targets an Arrangement clip instead and is untested.
+  Choice-type settings that are not `DeviceParameter`s (e.g. Vocoder's carrier
+  source) cannot be set at all; ask the user to click them.
 - **`clip add-notes` via argv overflows the shell** at a few hundred notes. Use
   `--file`.
 

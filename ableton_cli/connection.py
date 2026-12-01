@@ -26,7 +26,7 @@ _FALLBACK_MODIFYING = frozenset({
     "set_track_mute", "set_track_solo", "set_track_volume",
     "set_track_pan", "set_track_send",
     "delete_track", "duplicate_clip_to_arrangement",
-    "set_device_parameter", "delete_device",
+    "set_device_parameter", "delete_device", "set_clip_envelope",
 })
 
 
